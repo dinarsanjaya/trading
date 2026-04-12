@@ -1,0 +1,19 @@
+{
+  "name": "trading-bot-node",
+  "version": "1.0.0",
+  "description": "Binance Futures trading bot — Node.js rewrite",
+  "type": "module",
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js",
+    "dev": "node --watch src/index.js",
+    "close-all": "node close-all.js"
+  },
+  "dependencies": {
+    "dotenv": "^17.4.1",
+    "indicatorts": "^2.2.2"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}
