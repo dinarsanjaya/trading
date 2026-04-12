@@ -20,7 +20,7 @@ import {
 } from '../state/index.js';
 import { healCircuitBreaker, healDrawdown } from './health.js';
 import { DISCORD_BOARD_CHANNEL_ID } from '../config/index.js';
-import { renderDashboard } from '../discord/dashboard.js';
+import { renderDashboard, formatPrice } from '../discord/dashboard.js';
 
 function jakartaTimestamp() {
   return new Intl.DateTimeFormat('en-US', {
@@ -144,7 +144,15 @@ export async function scanCycle() {
 
     // ── Draw dashboard (fixed rows), entries print on the first line below it ──────────────
     const { endRow: dashboardEndRow } = renderDashboard({
-      balance, positions, btcMacro, cycleCount: bc, ts, tracked: usdt.length, hotSignals: hot,
+      balance,
+      positions,
+      btcMacro,
+      cycleCount: bc,
+      ts,
+      tracked: usdt.length,
+      hotSignals: hot,
+      klinesCache,
+      leverage: LEVERAGE,
     });
 
     process.stdout.write(`\x1b[${dashboardEndRow};0H`);
@@ -184,10 +192,8 @@ export async function scanCycle() {
           const avgPrice = fills[0]?.price ? parseFloat(fills[0].price) : sig.price;
 
           process.stdout.write(
-            `\n  \x1b[92m➤ ${entriesThisCycle}. ${sym} ${sig.signal}\x1b[0m @ $${avgPrice}` +
-            `  \x1b[90m|\x1b[0m Qty ${qty}  \x1b[90m|\x1b[0m Lev ${LEVERAGE}x  \x1b[90m|\x1b[0m Conf ${sig.confidence}` +
-            `\n             RSI ${sig.rsi}  \x1b[90m|\x1b[0m Mom ${sig.mom5 > 0 ? '+' : ''}${sig.mom5.toFixed(2)}%  \x1b[90m|\x1b[0m Vol ${sig.vol_ratio}` +
-            `\n             SL ${sl.toFixed(4)}  TP1 ${tp1.toFixed(4)}  TP2 ${tp2.toFixed(4)}\n`
+            `\n  \x1b[92m✓ ENTRY\x1b[0m ${sym} ${sig.signal} @ $${formatPrice(avgPrice)}  ` +
+            `\x1b[90mqty\x1b[0m ${qty}  \x1b[90mconf\x1b[0m ${sig.confidence}/10\n`,
           );
 
           discordNotify(

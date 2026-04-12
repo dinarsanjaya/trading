@@ -1,11 +1,8 @@
-import {
-  LEVERAGE, STOP_LOSS_PCT, TAKE_PROFIT_PCT, STOP_LOSS_PCT_FALLBACK, USE_PARTIAL_TP,
-  TP_1_RATIO, TP_2_RATIO, STOP_LOSS_ATR_MULT,
-} from '../config/index.js';
+import { LEVERAGE, USE_PARTIAL_TP } from '../config/index.js';
 import { getPositions, marketClose } from '../binance/index.js';
 import { fetchKlines, getCurrentPrice } from '../binance/market.js';
-import { calcAtr } from '../indicators/index.js';
 import { latestTickers } from '../state/index.js';
+import { getSlTpPercentages, getSlTpPrices } from './exit-levels.js';
 import { discordNotify } from '../discord/index.js';
 import { getDashboardEndRow } from '../discord/dashboard.js';
 
@@ -45,43 +42,14 @@ export async function checkSLTP() {
       if (!price) price = latestTickers[sym]?.lastPrice ? parseFloat(latestTickers[sym].lastPrice) : null;
       if (!price || price === 0) continue;
 
-      let slPct, tp1Pct, tp2Pct;
+      let kl;
       try {
-        const kl = await fetchKlines(sym, 100);
-        if (kl?.length >= 100) {
-          const closes = kl.map(k => parseFloat(k[4]));
-          const atr = calcAtr(closes);
-          if (atr) {
-            const atrPct = atr / price * 100;
-            slPct = Math.max(atrPct * STOP_LOSS_ATR_MULT, STOP_LOSS_PCT_FALLBACK);
-            tp1Pct = atrPct * TP_1_RATIO;
-            tp2Pct = atrPct * TP_2_RATIO;
-          } else {
-            slPct = STOP_LOSS_PCT_FALLBACK;
-            tp1Pct = TAKE_PROFIT_PCT;
-            tp2Pct = TAKE_PROFIT_PCT * 2;
-          }
-        } else {
-          slPct = STOP_LOSS_PCT_FALLBACK;
-          tp1Pct = TAKE_PROFIT_PCT;
-          tp2Pct = TAKE_PROFIT_PCT * 2;
-        }
+        kl = await fetchKlines(sym, 100);
       } catch {
-        slPct = STOP_LOSS_PCT_FALLBACK;
-        tp1Pct = TAKE_PROFIT_PCT;
-        tp2Pct = TAKE_PROFIT_PCT * 2;
+        kl = null;
       }
-
-      let slPrice, tp1Price, tp2Price;
-      if (direction === 'LONG') {
-        slPrice = entry * (1 - slPct / 100);
-        tp1Price = entry * (1 + tp1Pct / 100);
-        tp2Price = entry * (1 + tp2Pct / 100);
-      } else {
-        slPrice = entry * (1 + slPct / 100);
-        tp1Price = entry * (1 - tp1Pct / 100);
-        tp2Price = entry * (1 - tp2Pct / 100);
-      }
+      const { slPct, tp1Pct, tp2Pct } = getSlTpPercentages(price, kl);
+      const { slPrice, tp1Price, tp2Price } = getSlTpPrices(entry, direction, slPct, tp1Pct, tp2Pct);
 
       let triggered = null;
       if (direction === 'LONG' && price <= slPrice) {

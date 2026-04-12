@@ -123,6 +123,8 @@ function extractCode(text) {
   }
 }
 
+const VERBOSE_LEVERAGE = process.env.VERBOSE_LEVERAGE === '1';
+
 export async function setLeverageWithRetry(symbol, lev) {
   const validLevels = [1, 2, 3, 5, 10, 15, 20, 25, 50];
   let targetLev = lev;
@@ -134,25 +136,27 @@ export async function setLeverageWithRetry(symbol, lev) {
       if (result.code === '-4028') {
         for (const l of validLevels) {
           if (l >= targetLev) {
-            console.log(`[LEVERAGE] ${symbol}: ${targetLev}x not valid → using ${l}x`);
+            if (VERBOSE_LEVERAGE && l !== lev) {
+              console.error(`[LEVERAGE] ${symbol}: ${targetLev}x not valid → using ${l}x`);
+            }
             targetLev = l;
             break;
           }
         }
         if (targetLev === lev) {
-          console.log(`[LEVERAGE] ${symbol}: cannot set leverage, skipping`);
+          if (VERBOSE_LEVERAGE) console.error(`[LEVERAGE] ${symbol}: cannot set leverage, skipping`);
           return { error: true, code: '-4028', msg: result.msg };
         }
         continue;
       }
       if (result.code === '-4164') {
         const currentPrice = await getCurrentPriceFromAPI(symbol);
-        if (currentPrice) {
-          console.log(`[LEVERAGE] ${symbol}: min notional error, current price=${currentPrice}`);
+        if (currentPrice && VERBOSE_LEVERAGE) {
+          console.error(`[LEVERAGE] ${symbol}: min notional error, current price=${currentPrice}`);
         }
         return { error: true, code: '-4164', msg: result.msg };
       }
-      console.log(`[LEVERAGE ERROR] ${symbol}: ${result.msg}`);
+      console.error(`[LEVERAGE ERROR] ${symbol}: ${result.msg}`);
       return result;
     }
     return result;

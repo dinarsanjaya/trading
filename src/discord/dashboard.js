@@ -1,4 +1,6 @@
 import { MAX_POSITIONS } from '../config/index.js';
+import { calcRsi, calcMom, calcVolRatio } from '../indicators/index.js';
+import { getSlTpPercentages, getSlTpPrices } from '../scanner/exit-levels.js';
 
 /** Terminal row (1-based) where the live dashboard is drawn — below startup banner (rows 1–4). */
 export const DASHBOARD_START_ROW = 5;
@@ -42,7 +44,70 @@ function trunc(str, len) {
   return s.length > len ? s.slice(0, len - 1) + '…' : s;
 }
 
-export function renderDashboard({ balance, positions, btcMacro, cycleCount, ts, tracked, hotSignals }) {
+/** Enough precision for cheap perps so SL/TP do not collapse to the same rounded value. */
+export function formatPrice(p) {
+  if (p == null || Number.isNaN(p)) return '—';
+  const a = Math.abs(p);
+  if (a < 1e-8) return p.toExponential(2);
+  if (a < 0.0001) return p.toFixed(8);
+  if (a < 0.01) return p.toFixed(7);
+  if (a < 1) return p.toFixed(6);
+  if (a < 100) return p.toFixed(4);
+  return p.toFixed(2);
+}
+
+function buildPositionDetailLines(openPos, klinesCache, leverage) {
+  const out = [];
+  if (!openPos.length) return out;
+
+  out.push(`${F.dim}  ─── Targets (bot SL / TP) ───${F.r}`);
+  out.push(blankLine());
+
+  for (const p of openPos) {
+    const amt = parseFloat(p.positionAmt || 0);
+    const entry = parseFloat(p.entryPrice || 0);
+    const sym = p.symbol;
+    const dir = amt > 0 ? 'LONG' : 'SHORT';
+    const mark = parseFloat(p.markPrice || 0) || entry;
+    const qty = Math.abs(amt);
+    const kl = klinesCache?.[sym];
+
+    let rsi = '—'; let momS = '—'; let volS = '—';
+    if (kl?.length >= 20) {
+      const closes = kl.map(k => parseFloat(k[4]));
+      const volumes = kl.map(k => parseFloat(k[5]));
+      const r = calcRsi(closes);
+      const m = calcMom(closes, 5);
+      const v = calcVolRatio(volumes);
+      rsi = r.toFixed(1);
+      momS = `${m > 0 ? '+' : ''}${m.toFixed(2)}%`;
+      volS = v.toFixed(2);
+    }
+
+    const { slPct, tp1Pct, tp2Pct } = getSlTpPercentages(mark, kl || null);
+    const { slPrice, tp1Price, tp2Price } = getSlTpPrices(entry, dir, slPct, tp1Pct, tp2Pct);
+
+    const sideC = dir === 'LONG' ? F.green : F.red;
+    out.push(
+      `  ${F.green}➤${F.r} ${F.bold}${F.white}${sym}${F.r} ${sideC}${dir}${F.r}  ` +
+      `${F.dim}entry${F.r} $${formatPrice(entry)}  ${F.dim}qty${F.r} ${qty}  ${F.dim}${leverage}x${F.r}`,
+    );
+    out.push(
+      `     ${F.dim}RSI${F.r} ${rsi}  ${F.dim}Mom${F.r} ${momS}  ${F.dim}Vol${F.r} ${volS}`,
+    );
+    out.push(
+      `     ${F.dim}SL${F.r} ${formatPrice(slPrice)}  ${F.dim}TP1${F.r} ${formatPrice(tp1Price)}  ${F.dim}TP2${F.r} ${formatPrice(tp2Price)}`,
+    );
+    out.push(blankLine());
+  }
+
+  return out;
+}
+
+export function renderDashboard({
+  balance, positions, btcMacro, cycleCount, ts, tracked, hotSignals,
+  klinesCache = null, leverage = 20,
+}) {
   const openPos = (positions || []).filter(p => parseFloat(p.positionAmt || 0) !== 0);
   const openCount = openPos.length;
   const totalUpnl = openPos.reduce((s, p) => s + parseFloat(p.unRealizedProfit || 0), 0);
@@ -79,8 +144,8 @@ export function renderDashboard({ balance, positions, btcMacro, cycleCount, ts, 
       lines.push(
         `  ${symC}${padL(trunc(p.symbol, 11), 11)}${F.r}` +
         `  ${dirC}${padL(dir, 5)}${F.r}` +
-        `  ${F.white}${padL('$' + entry.toFixed(4), 11)}${F.r}` +
-        `  ${F.white}${padL('$' + mark.toFixed(4), 11)}${F.r}` +
+        `  ${F.white}${padL(trunc('$' + formatPrice(entry), 11), 11)}${F.r}` +
+        `  ${F.white}${padL(trunc('$' + formatPrice(mark), 11), 11)}${F.r}` +
         `  ${F.cyan}${padL(Math.abs(amt).toFixed(4), 9)}${F.r}` +
         `  ${pnlC}${padL(pnlStr, 10)}${F.r}`
       );
@@ -103,10 +168,15 @@ export function renderDashboard({ balance, positions, btcMacro, cycleCount, ts, 
 
   lines.push('');
 
+  const detailLines = klinesCache != null
+    ? buildPositionDetailLines(openPos, klinesCache, leverage)
+    : [];
+  lines.push(...detailLines);
+
   const output = lines.join('\n') + '\n';
   lastDashboardEndRow = DASHBOARD_START_ROW + lines.length;
 
-  process.stdout.write(`\x1b[${DASHBOARD_START_ROW};0H`);
+  process.stdout.write(`\x1b[${DASHBOARD_START_ROW};0H\x1b[0J`);
   process.stdout.write(output);
   return { endRow: lastDashboardEndRow };
 }
