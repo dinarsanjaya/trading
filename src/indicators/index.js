@@ -141,3 +141,13 @@ export function parseKlines(klines) {
   const opens = klines.map(k => parseFloat(k[1]));
   return { highs, lows, closes, volumes, opens };
 }
+
+/** ATR from real OHLC (Binance klines). Prefer over calcAtr(closes) for SL/TP distance on 1m data. */
+export function calcAtrFromKlines(klines, period = 14) {
+  if (!klines?.length || klines.length < period + 1) return null;
+  const { highs, lows, closes } = parseKlines(klines);
+  const result = ta.averageTrueRange(highs, lows, closes, { period });
+  const atrLine = Array.isArray(result) ? result : result?.atrLine;
+  if (!atrLine || !atrLine.length) return null;
+  return atrLine[atrLine.length - 1];
+}

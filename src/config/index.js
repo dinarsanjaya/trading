@@ -9,6 +9,11 @@ export const FUTURES_URL = process.env.FUTURES_URL || 'https://fapi.binance.com'
 
 export const STOP_LOSS_PCT = parseFloat(process.env.STOP_LOSS_PCT) || 2.5;
 export const TAKE_PROFIT_PCT = parseFloat(process.env.TAKE_PROFIT_PCT) || 5.0;
+/** Minimum TP distance (% from entry) when using ATR-based targets — stops “instant TP” on 1m ATR. */
+const _tp1Min = parseFloat(process.env.TP1_MIN_PCT);
+export const TP1_MIN_PCT = Number.isFinite(_tp1Min) ? _tp1Min : TAKE_PROFIT_PCT;
+const _tp2Min = parseFloat(process.env.TP2_MIN_PCT);
+export const TP2_MIN_PCT = Number.isFinite(_tp2Min) ? _tp2Min : TAKE_PROFIT_PCT * 2;
 export const RISK_PER_TRADE = parseFloat(process.env.RISK_PER_TRADE) || 0.025;
 export const MAX_POSITIONS = parseInt(process.env.MAX_POSITIONS) || 3;
 export const LEVERAGE = parseInt(process.env.LEVERAGE) || 20;

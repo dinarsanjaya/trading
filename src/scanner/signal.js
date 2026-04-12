@@ -1,10 +1,10 @@
 import {
   RSI_OVERSOLD, RSI_OVERBOUGHT, MOM_THRESHOLD, VOL_RATIO_MIN, CONF_ALERT,
   STOP_LOSS_PCT, TAKE_PROFIT_PCT, USE_DYNAMIC_SL, STOP_LOSS_ATR_MULT, STOP_LOSS_PCT_FALLBACK,
-  TP_1_RATIO, TP_2_RATIO,
+  TP_1_RATIO, TP_2_RATIO, TP1_MIN_PCT, TP2_MIN_PCT,
 } from '../config/index.js';
 import {
-  calcRsi, calcMom, calcVolRatio, calcEma, calcEmaMulti, calcAtr, calcAdx,
+  calcRsi, calcMom, calcVolRatio, calcEma, calcEmaMulti, calcAtrFromKlines, calcAdx,
   calcMacd, calcBollingerBands, parseKlines,
 } from '../indicators/index.js';
 import { lastAlert } from '../state/index.js';
@@ -49,7 +49,7 @@ export function checkSignal(sym, ticker, klinesData, btcMacro = null) {
   const rsi = calcRsi(closes);
   const mom5 = calcMom(closes, 5);
   const volRatio = calcVolRatio(volumes);
-  const atr = calcAtr(closes);
+  const atr = calcAtrFromKlines(kl);
   const adx = calcAdx(closes);
   const [macdLine, signalLine, histogram] = calcMacd(closes);
   const [bbUpper, bbMiddle, bbLower, bbPosition] = calcBollingerBands(closes);
@@ -141,9 +141,9 @@ export function checkSignal(sym, ticker, klinesData, btcMacro = null) {
   let slPct, tp1Pct, tp2Pct;
   if (atr !== null && atr > 0) {
     const atrPct = (atr / price) * 100;
-    slPct = atrPct * STOP_LOSS_ATR_MULT;
-    tp1Pct = atrPct * TP_1_RATIO;
-    tp2Pct = atrPct * TP_2_RATIO;
+    slPct = Math.max(atrPct * STOP_LOSS_ATR_MULT, STOP_LOSS_PCT_FALLBACK);
+    tp1Pct = Math.max(atrPct * TP_1_RATIO, TP1_MIN_PCT);
+    tp2Pct = Math.max(atrPct * TP_2_RATIO, TP2_MIN_PCT);
   } else {
     slPct = STOP_LOSS_PCT;
     tp1Pct = TAKE_PROFIT_PCT;
