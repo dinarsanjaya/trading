@@ -16,41 +16,58 @@ export function streamUrl(base, symbols) {
 // Each symbol owns a rolling history of closed candles. Intrabar updates are
 // evaluated on a copy, so a preliminary signal can never enter the history.
 export class SignalWindow {
-  constructor(symbol, candles, evaluate = checkSignal) {
+  constructor(symbol, candles = [], evaluate = checkSignal) {
     this.symbol = symbol;
     this.candles = candles;
     this.evaluate = evaluate;
     this.nextAlert = 0;
     this.early = null;
+    this.pending = new Map();
   }
 
   // Replay the pending close after a disconnect, then restore contiguous history.
-  recover(candles, macro, now = Date.now()) {
-    const previous = this.candles.at(-1)[6];
-    if (candles.at(-1)[6] <= previous) return [];
-    const missing = candles.find(row => row[6] === previous + 60000);
+  recover(candles, macro, now = Date.now(), eligible = true) {
+    const latest = candles.at(-1);
+    const previous = this.candles.at(-1)?.[6];
     const alerts = [];
-    if (missing && (this.early || missing === candles.at(-1))) {
-      const [t, o, h, l, c, v, T] = missing;
-      alerts.push(...this.update({ s: this.symbol, i: '1m', t, o, h, l, c, v, T, x: true }, macro, now));
+    if (previous === undefined) {
+      // A close observed while loading history can already be in the REST response.
+      this.candles = this.pending.get(latest[0])?.x ? candles.slice(0, -1) : candles;
+    } else if (latest[6] > previous) {
+      const missing = candles.find(row => row[6] === previous + 60000);
+      if (missing && (this.early || missing === latest)) {
+        const [t, o, h, l, c, v, T] = missing;
+        alerts.push(...this.update({ s: this.symbol, i: '1m', t, o, h, l, c, v, T, x: true }, macro, now, eligible));
+      }
+      this.candles = candles;
+      this.early = null;
     }
-    this.candles = candles;
-    this.early = null;
+    const pending = [...this.pending.values()].sort((a, b) => a.t - b.t);
+    this.pending.clear();
+    for (const k of pending) {
+      alerts.push(...this.update(k, macro, now, eligible));
+    }
     return alerts;
   }
 
-  update(k, macro, now = Date.now()) {
+  update(k, macro, now = Date.now(), eligible = true) {
     if (k.s !== this.symbol || k.i !== '1m' || typeof k.x !== 'boolean') return [];
     if (!Number.isSafeInteger(k.t) || k.T !== k.t + 59999 || k.t > now + 2000) return [];
-    if (k.t !== Number(this.candles.at(-1)[6]) + 1) return [];
     if (![k.o, k.h, k.l, k.c].every(n => Number.isFinite(+n) && +n > 0)
       || !Number.isFinite(+k.v) || +k.v < 0) return [];
+    const lastClose = this.candles.at(-1)?.[6];
+    if (lastClose === undefined || k.t > lastClose + 1) {
+      if (!this.pending.get(k.t)?.x) this.pending.set(k.t, k);
+      if (this.pending.size > 2) this.pending.delete(Math.min(...this.pending.keys()));
+      return [];
+    }
+    if (k.t <= lastClose) return [];
     if (!k.x && (this.early || now < this.nextAlert || now > k.T)) return [];
 
     const row = [k.t, k.o, k.h, k.l, k.c, k.v, k.T];
     const candles = [...this.candles.slice(-99), row];
     if (k.x) this.candles = candles;
-    if (!this.early && now < this.nextAlert) return [];
+    if (!this.early && (!eligible || now < this.nextAlert)) return [];
 
     const signal = this.evaluate(this.symbol, { lastPrice: k.c }, { [this.symbol]: candles }, macro);
     const alerts = [];
@@ -65,7 +82,9 @@ export class SignalWindow {
     if (this.early && this.early.signal !== signal?.signal) {
       alerts.push({ stage: 'BATAL', signal: { ...this.early, price: +k.c }, close: k.T });
     }
-    if (signal) alerts.push({ stage: 'KONFIRMASI', signal, close: k.T });
+    if (signal && (eligible || signal.signal === this.early?.signal)) {
+      alerts.push({ stage: 'KONFIRMASI', signal, close: k.T });
+    }
     if (alerts.length) this.nextAlert = k.T + ALERT_COOLDOWN * 1000;
     this.early = null;
     return alerts;

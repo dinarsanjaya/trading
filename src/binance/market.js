@@ -22,14 +22,14 @@ async function rateLimitedFetch(url) {
   return resp;
 }
 
-export async function fetchAllTickers() {
+export async function fetchAllTickers(fallback = {}) {
   const resp = await rateLimitedFetch(`${FUTURES_URL}/fapi/v1/ticker/24hr`);
-  if (!resp?.ok) return {};
+  if (!resp?.ok) return fallback;
   try {
     const data = await resp.json();
     return Object.fromEntries(data.map(t => [t.symbol, t]));
   } catch {
-    return {};
+    return fallback;
   }
 }
 
