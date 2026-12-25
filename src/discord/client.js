@@ -3,7 +3,7 @@ import { getBoardMsgId, saveBoardMsgId } from '../state/index.js';
 
 const UNKNOWN_MESSAGE = Symbol('Unknown Message');
 
-export async function discordReq(method, path, data = null) {
+export async function discordReq(method, path, data = null, { reportRateLimit = false } = {}) {
   const url = `${DISCORD_API_URL}${path}`;
   const headers = {
     Authorization: `Bot ${DISCORD_BOT_TOKEN}`,
@@ -23,6 +23,15 @@ export async function discordReq(method, path, data = null) {
       return UNKNOWN_MESSAGE;
     }
     console.log(`[DISCORD ERROR] ${method} ${path} → HTTP ${resp.status}: ${text.slice(0, 200)}`);
+    if (reportRateLimit && resp.status === 429) {
+      let bodyDelay;
+      try {
+        bodyDelay = JSON.parse(text)?.retry_after;
+      } catch {}
+      const retryAfter = Math.max(0, ...[Number(resp.headers.get('Retry-After')), bodyDelay]
+        .filter(value => Number.isFinite(value)));
+      return { retryAfterMs: retryAfter > 0 ? Math.ceil(retryAfter * 1000) : 1000 };
+    }
     return null;
   } catch (e) {
     console.log(`[DISCORD ERROR] ${method} ${path} → ${e.message}`);

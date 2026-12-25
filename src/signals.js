@@ -17,31 +17,44 @@ const queue = signalQueue();
 setInterval(() => queue.flush(), 1000);
 let macro = null;
 let socket;
+let socketReady;
 let retry = 1000;
 let reconnect;
 let watchdog;
 let lastEvent = 0;
 let activeKey = '';
+let eligible = new Set();
 
-function connect(symbols) {
+function disconnect() {
   clearTimeout(reconnect);
   clearInterval(watchdog);
   const previous = socket;
+  socket = undefined;
+  previous?.close();
+}
+
+function connect(symbols) {
+  disconnect();
   const ws = new WebSocket(streamUrl(FUTURES_URL, symbols));
   socket = ws;
-  previous?.close();
   lastEvent = Date.now();
   watchdog = setInterval(() => {
     if (Date.now() - lastEvent > 20000) ws.close();
   }, 5000);
-  ws.onopen = () => console.log('[SIGNALS] Connected', symbols.length, 'symbols');
   ws.onerror = () => console.error('[SIGNALS] WebSocket error');
-  ws.onclose = () => {
-    if (socket !== ws) return;
-    clearInterval(watchdog);
-    reconnect = setTimeout(() => connect(symbols), retry);
-    retry = Math.min(30000, retry * 2);
-  };
+  socketReady = new Promise(resolve => {
+    ws.onopen = () => {
+      console.log('[SIGNALS] Connected', symbols.length, 'symbols');
+      resolve();
+    };
+    ws.onclose = () => {
+      resolve();
+      if (socket !== ws) return;
+      clearInterval(watchdog);
+      reconnect = setTimeout(() => connect(symbols), retry);
+      retry = Math.min(30000, retry * 2);
+    };
+  });
   ws.onmessage = event => {
     if (socket !== ws) return;
     try {
@@ -50,7 +63,7 @@ function connect(symbols) {
       lastEvent = Date.now();
       retry = 1000;
       const window = windows.get(data.k.s);
-      if (window) queue.add(window.update(data.k, macro));
+      if (window) queue.add(window.update(data.k, macro, Date.now(), eligible.has(data.k.s)));
     } catch (error) {
       console.error('[SIGNALS]', error.message);
     }
@@ -58,38 +71,37 @@ function connect(symbols) {
 }
 
 async function refresh() {
-  const tickers = await fetchAllTickers();
+  const tickers = await fetchAllTickers(null);
+  if (!tickers) throw new Error('Ticker data unavailable');
   const limit = COIN_UNIVERSE === 'whitelist' ? 200 : 50;
   const symbols = selectMarkets(tickers).slice(0, limit).map(([symbol]) => symbol);
-  if (!symbols.length) throw new Error('No eligible symbols');
+  eligible = new Set(symbols);
+
+  for (const [symbol, window] of windows) {
+    if (!eligible.has(symbol) && !window.early) windows.delete(symbol);
+  }
+  for (const symbol of symbols) {
+    if (!windows.has(symbol)) windows.set(symbol, new SignalWindow(symbol));
+  }
+  const active = [...windows.keys()].sort();
+  const key = active.join(',');
+  if (key !== activeKey) {
+    if (active.length) connect(active);
+    else disconnect();
+    activeKey = key;
+  }
+  if (!active.length) return;
+  await socketReady;
+
+  // Start receiving updates before fetching history so a minute boundary during
+  // startup cannot hide the first live close from early-seeded markets.
   const btc = await fetchKlines('BTCUSDT');
   macro = btc ? btcMacroFromCandles(btc) : null;
   for (const [symbol, window] of windows) {
-    if (window.early && !symbols.includes(symbol)) symbols.push(symbol);
-  }
-
-  const selected = new Set(symbols);
-  for (const symbol of symbols) {
-    const current = windows.get(symbol);
-    if (current && Date.now() - current.candles.at(-1)[6] < 65000) continue;
+    const latest = window.candles.at(-1);
+    if (latest && Date.now() - latest[6] < 65000 && !window.pending.size) continue;
     const candles = symbol === 'BTCUSDT' ? btc : await fetchKlines(symbol);
-    if (!candles) continue;
-    if (!current) {
-      windows.set(symbol, new SignalWindow(symbol, candles));
-      continue;
-    }
-    queue.add(current.recover(candles, macro));
-  }
-
-  for (const symbol of windows.keys()) {
-    if (!selected.has(symbol)) windows.delete(symbol);
-  }
-  const active = [...windows.keys()].sort();
-  if (!active.length) throw new Error('Waiting for valid candle history');
-  const key = active.join(',');
-  if (key !== activeKey) {
-    connect(active);
-    activeKey = key;
+    if (candles) queue.add(window.recover(candles, macro, Date.now(), eligible.has(symbol)));
   }
 }
 

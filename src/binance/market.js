@@ -11,25 +11,26 @@ async function rateLimitedFetch(url) {
   if (elapsed < TICKER_DELAY_MS) {
     await new Promise(r => setTimeout(r, TICKER_DELAY_MS - elapsed));
   }
-  lastTickerRequest = Date.now();
+  const requestedAt = Date.now();
+  lastTickerRequest = requestedAt;
   
   const resp = await fetch(url, { signal: AbortSignal.timeout(10000) });
   if (resp.status === 429) {
     console.log('[RATE LIMIT] 429 on ticker/klines — waiting 3s');
     await new Promise(r => setTimeout(r, 3000));
-    return null;
+    return { resp: null, requestedAt };
   }
-  return resp;
+  return { resp, requestedAt };
 }
 
-export async function fetchAllTickers() {
-  const resp = await rateLimitedFetch(`${FUTURES_URL}/fapi/v1/ticker/24hr`);
-  if (!resp?.ok) return {};
+export async function fetchAllTickers(fallback = {}) {
+  const { resp } = await rateLimitedFetch(`${FUTURES_URL}/fapi/v1/ticker/24hr`);
+  if (!resp?.ok) return fallback;
   try {
     const data = await resp.json();
     return Object.fromEntries(data.map(t => [t.symbol, t]));
   } catch {
-    return {};
+    return fallback;
   }
 }
 
@@ -48,10 +49,12 @@ export function closedCandles(rows, limit, now = Date.now()) {
 export async function fetchKlines(symbol, limit = 100) {
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
-      const url = `${FUTURES_URL}/fapi/v1/klines?symbol=${symbol}&interval=1m&limit=${limit + 1}`;
-      const resp = await rateLimitedFetch(url);
+      // A response can arrive after a candle closes even if its snapshot is
+      // from before the close. Request room to discard a rollover candle.
+      const url = `${FUTURES_URL}/fapi/v1/klines?symbol=${symbol}&interval=1m&limit=${limit + 2}`;
+      const { resp, requestedAt } = await rateLimitedFetch(url);
       if (!resp?.ok) throw new Error(`HTTP ${resp?.status || 'no response'}`);
-      return closedCandles(await resp.json(), limit);
+      return closedCandles(await resp.json(), limit, requestedAt);
     } catch {
       if (attempt < 2) {
         await new Promise(r => setTimeout(r, 1000));
@@ -65,7 +68,7 @@ export async function fetchKlines(symbol, limit = 100) {
 
 export async function getMarketRules(symbol) {
   if (!exchangeInfoCache || Date.now() >= exchangeInfoExpiry) {
-    const response = await rateLimitedFetch(`${FUTURES_URL}/fapi/v1/exchangeInfo`);
+    const { resp: response } = await rateLimitedFetch(`${FUTURES_URL}/fapi/v1/exchangeInfo`);
     if (!response?.ok) return null;
     const info = await response.json();
     if (!Array.isArray(info.symbols)) return null;
@@ -98,7 +101,7 @@ export async function getMarketMaxQty(symbol) {
 export async function getCurrentPrice(symbol) {
   try {
     const url = `${FUTURES_URL}/fapi/v1/ticker/price?symbol=${symbol}`;
-    const resp = await rateLimitedFetch(url);
+    const { resp } = await rateLimitedFetch(url);
     if (resp?.ok) {
       const data = await resp.json();
       return parseFloat(data.price);
