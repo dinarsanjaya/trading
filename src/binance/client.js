@@ -99,7 +99,7 @@ export async function request(method, path, params = {}, retries = 3) {
 
       if (resp.status !== 200) {
         const code = extractCode(text);
-        if (['-1022', '-2015', '-4028', '-4164', '-2027'].includes(code)) {
+        if (['-1022', '-2015', '-4028', '-4164', '-2027', '-4411'].includes(code)) {
           return { error: true, status: resp.status, code, msg: text.slice(0, 200) };
         }
         console.log(`[BINANCE ERROR] ${method} ${path} → ${resp.status} ${text.slice(0, 200)}`);
