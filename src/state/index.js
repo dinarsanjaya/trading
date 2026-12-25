@@ -1,4 +1,4 @@
-import { writeFileSync, readFileSync, existsSync } from 'fs';
+import { writeFileSync, readFileSync, existsSync, renameSync } from 'fs';
 import { BOARD_MSG_FILE } from '../config/index.js';
 
 export const latestTickers = {};
@@ -26,20 +26,33 @@ export function setAutopilotPausedUntil(v) { _autopilotPausedUntil = v; }
 export function getLastHealthCheck() { return _lastHealthCheck; }
 export function setLastHealthCheck(v) { _lastHealthCheck = v; }
 
-export function getBoardMsgId() {
+let boardMessage;
+let pendingSave = false;
+
+export function getBoardMsgId(channelId) {
   try {
-    if (existsSync(BOARD_MSG_FILE)) {
-      const data = JSON.parse(readFileSync(BOARD_MSG_FILE, 'utf8'));
-      return data.msgId || null;
+    if (!boardMessage && existsSync(BOARD_MSG_FILE)) {
+      boardMessage = JSON.parse(readFileSync(BOARD_MSG_FILE, 'utf8'));
     }
-  } catch {}
-  return null;
+  } catch (error) {
+    console.error('[STATE] Cannot read board message ID:', error.message);
+    return null;
+  }
+  // Older installations only stored msgId. Verify it with PATCH before migrating.
+  if (boardMessage?.channelId && boardMessage.channelId !== channelId) return null;
+  return boardMessage?.msgId || null;
 }
 
-export function saveBoardMsgId(msgId) {
+export function saveBoardMsgId(msgId, channelId) {
+  if (!pendingSave && boardMessage?.channelId === channelId && boardMessage?.msgId === msgId) return;
+  boardMessage = { channelId, msgId };
   try {
-    writeFileSync(BOARD_MSG_FILE, JSON.stringify({ msgId }, null, 2));
+    const temporary = BOARD_MSG_FILE + '.tmp';
+    writeFileSync(temporary, JSON.stringify(boardMessage, null, 2));
+    renameSync(temporary, BOARD_MSG_FILE);
+    pendingSave = false;
   } catch (e) {
+    pendingSave = true;
     console.log(`[STATE] Failed to save board msg id: ${e.message}`);
   }
 }

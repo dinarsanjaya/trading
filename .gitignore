@@ -3,3 +3,5 @@ node_modules/
 .env.*
 !.env.example
 .exit-state.json*
+board_msg_id.json
+board_msg_id.json.tmp
