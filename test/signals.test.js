@@ -70,6 +70,21 @@ test('history loading across a minute boundary replays the buffered close and op
   }
 });
 
+test('REST evaluates an observed close even when history already contains a later candle', () => {
+  const next = { ...closed, t: k.t + 60000, T: k.T + 60000, c: '3' };
+  const latest = { ...closed, t: next.t + 60000, T: next.T + 60000 };
+  const history = [...rows.slice(3), ...[closed, next, latest].map(
+    candle => [candle.t, candle.o, candle.h, candle.l, candle.c, candle.v, candle.T]
+  )];
+  for (const initial of [[], rows]) {
+    const window = new SignalWindow(symbol, initial, (market, ticker) => ticker.lastPrice === '3' ? long : null);
+    assert.deepEqual(window.update(next, null, next.T + 1), []);
+    assert.deepEqual(stages(window.recover(history, null, latest.T + 1)), ['KONFIRMASI']);
+    assert.equal(window.candles.at(-1)[6], latest.T);
+    assert.deepEqual(window.recover(history, null, latest.T + 2), []);
+  }
+});
+
 test('an ineligible market can resolve its preliminary alert without generating new signals', () => {
   let signal = long;
   const window = new SignalWindow(symbol, rows, () => signal);

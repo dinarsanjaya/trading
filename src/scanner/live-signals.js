@@ -28,18 +28,25 @@ export class SignalWindow {
   // Replay the pending close after a disconnect, then restore contiguous history.
   recover(candles, macro, now = Date.now(), eligible = true) {
     const latest = candles.at(-1);
-    const previous = this.candles.at(-1)?.[6];
+    const previous = this.candles.at(-1)?.[6] ?? -Infinity;
     const alerts = [];
-    if (previous === undefined) {
-      // A close observed while loading history can already be in the REST response.
-      this.candles = this.pending.get(latest[0])?.x ? candles.slice(0, -1) : candles;
-    } else if (latest[6] > previous) {
-      const missing = candles.find(row => row[6] === previous + 60000);
-      if (missing && (this.early || missing === latest)) {
-        const [t, o, h, l, c, v, T] = missing;
-        alerts.push(...this.update({ s: this.symbol, i: '1m', t, o, h, l, c, v, T, x: true }, macro, now, eligible));
+    if (latest[6] > previous) {
+      for (const [index, row] of candles.entries()) {
+        const [t, o, h, l, c, v, T] = row;
+        if (T <= previous) continue;
+        const missedClose = T === previous + 60000 && (this.early || row === latest);
+        if (!missedClose && !this.pending.get(t)?.x) continue;
+
+        // Evaluate observed closes before installing them as history.
+        if (this.candles.at(-1)?.[6] !== t - 1) {
+          if (!index) continue;
+          this.candles = candles.slice(Math.max(0, index - 99), index);
+          this.early = null;
+        }
+        const k = { s: this.symbol, i: '1m', t, o, h, l, c, v, T, x: true };
+        alerts.push(...this.update(k, macro, Math.min(now, T + 1), eligible));
       }
-      this.candles = candles;
+      this.candles = candles.slice(-100);
       this.early = null;
     }
     const pending = [...this.pending.values()].sort((a, b) => a.t - b.t);
