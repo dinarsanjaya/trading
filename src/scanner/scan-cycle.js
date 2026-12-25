@@ -1,6 +1,7 @@
+import { selectMarkets, btcMacroFromCandles } from './markets.js';
 import { writeFileSync } from 'fs';
 import {
-  COIN_UNIVERSE, COINS_WHITELIST, MIN_VOLUME_24H, MAX_POSITIONS,
+  COIN_UNIVERSE, COINS_WHITELIST, MAX_POSITIONS,
   RSI_OVERSOLD, RSI_OVERBOUGHT, MOM_THRESHOLD, VOL_RATIO_MIN,
   USE_EMA_FILTER, EMA_LENGTH, USE_DYNAMIC_SL, LEVERAGE, LIVE_DATA_FILE,
 } from '../config/index.js';
@@ -36,14 +37,7 @@ async function getBTCMacro() {
   try {
     const kl = await fetchKlines('BTCUSDT', 100);
     if (!kl?.length) return null;
-    const { highs, lows, closes } = parseKlines(kl);
-    const mom = calcMom(closes, 5);
-    const rsi = calcRsi(closes);
-    const adx = calcAdx(closes, 14, highs, lows);
-    let bias = 'NEUTRAL';
-    if (mom > 0.5 && rsi > 60) bias = 'BTC_BULL';
-    else if (mom < -0.5 && rsi < 40) bias = 'BTC_BEAR';
-    return { mom, rsi, adx, bias };
+    return btcMacroFromCandles(kl);
   } catch {
     return null;
   }
@@ -56,17 +50,7 @@ export async function scanCycle() {
 
     const allTickers = await fetchAllTickers();
     if (!Object.keys(allTickers).length) throw new Error('Ticker data unavailable');
-    let usdt = Object.entries(allTickers)
-      .filter(([s]) => s.endsWith('USDT'))
-      .filter(([, t]) => parseFloat(t.quoteVolume || 0) >= MIN_VOLUME_24H);
-
-    if (COIN_UNIVERSE === 'top_movers') {
-      usdt = usdt.sort((a, b) => Math.abs(parseFloat(b[1].priceChangePercent || 0)) - Math.abs(parseFloat(a[1].priceChangePercent || 0))).slice(0, 50);
-    } else if (COIN_UNIVERSE === 'whitelist') {
-      usdt = usdt.filter(([s]) => COINS_WHITELIST.includes(s)).sort((a, b) => (parseFloat(b[1].quoteVolume || 0) || 0) - (parseFloat(a[1].quoteVolume || 0) || 0));
-    } else {
-      usdt = usdt.sort((a, b) => (parseFloat(b[1].quoteVolume || 0) || 0) - (parseFloat(a[1].quoteVolume || 0) || 0));
-    }
+    const usdt = selectMarkets(allTickers);
 
     Object.assign(latestTickers, Object.fromEntries(usdt));
 

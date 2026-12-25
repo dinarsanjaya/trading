@@ -125,6 +125,18 @@ SCAN_INTERVAL=60        # Scan setiap 60 detik
 COIN_UNIVERSE=top_movers
 ```
 
+### Sinyal real-time ke Discord (opsional)
+
+Jalankan `npm run signals` sekali di terminal terpisah dengan Node.js 22.4+ dan `ENABLE_ALERTS=true`. Atur `DISCORD_BOT_TOKEN` serta `DISCORD_SIGNAL_CHANNEL_ID`. Bot Discord perlu izin melihat channel, mengirim pesan dan menyematkan tautan. Untuk USDⓈ-M Demo, gunakan `FUTURES_URL=https://demo-fapi.binance.com`.
+
+Pemantau membaca candle 1 menit lewat WebSocket sesuai jaringan Futures, mengelompokkan notifikasi per detik, dan memakai `CONF_ALERT` serta `ALERT_COOLDOWN`. Daftar pasar diperbarui sekitar 30 detik sekali dengan batas 50 simbol atau 200 untuk whitelist.
+
+- **AWAL** muncul saat skor pertama kali memenuhi ambang selama candle berjalan.
+- **KONFIRMASI** muncul jika sinyal memenuhi syarat saat candle ditutup.
+- **BATAL** muncul jika arah awal hilang atau berbalik. Jika berbalik, arah baru mendapat konfirmasi tersendiri.
+
+Pemantau hanya mengirim informasi. Proses `npm start` tetap mengevaluasi entry secara terpisah dengan candle tertutup, saldo dan batas posisi. Jika koneksi terputus, pemulihan candle menggunakan data REST dan notifikasi bisa terlambat.
+
 ### 4. Jalankan
 
 ```bash

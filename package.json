@@ -6,6 +6,7 @@
   "main": "src/index.js",
   "scripts": {
     "test": "node --test",
+    "signals": "node src/signals.js",
     "start": "node src/index.js",
     "dev": "node --watch src/index.js",
     "close-all": "node close-all.js"
