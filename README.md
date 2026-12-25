@@ -39,7 +39,7 @@
 
 ```
 trading-bot-node/
-├── .env.example           # Template konfigurasi
+├── .env-example           # Template konfigurasi
 ├── .gitignore
 ├── package.json
 ├── close-all.js          # Utility: close semua posisi emergency
@@ -83,7 +83,7 @@ npm install
 ### 2. Setup Environment
 
 ```bash
-cp .env.example .env
+cp -n .env-example .env
 # Edit .env dengan API keys dan pengaturan
 ```
 
