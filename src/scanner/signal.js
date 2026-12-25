@@ -1,15 +1,12 @@
 import {
-  RSI_OVERSOLD, RSI_OVERBOUGHT, MOM_THRESHOLD, VOL_RATIO_MIN, CONF_ALERT,
-  STOP_LOSS_PCT, TAKE_PROFIT_PCT, USE_DYNAMIC_SL, STOP_LOSS_ATR_MULT, STOP_LOSS_PCT_FALLBACK,
-  TP_1_RATIO, TP_2_RATIO, TP1_MIN_PCT, TP2_MIN_PCT,
+  ALERT_COOLDOWN, CONF_ALERT,
 } from '../config/index.js';
 import {
-  calcRsi, calcMom, calcVolRatio, calcEma, calcEmaMulti, calcAtrFromKlines, calcAdx,
+  calcRsi, calcMom, calcVolRatio, calcEmaMulti, calcAtrFromKlines, calcAdx,
   calcMacd, calcBollingerBands, parseKlines,
 } from '../indicators/index.js';
 import { lastAlert } from '../state/index.js';
-
-const ALERT_COOLDOWN = 90;
+import { getSlTpPercentages } from './exit-levels.js';
 const HIGH_IMPACT_FOMC = new Set(['3-14', '3-15', '6-14', '6-15', '9-14', '9-15', '12-14', '12-15']);
 
 function isHighImpactNewsTime() {
@@ -50,7 +47,7 @@ export function checkSignal(sym, ticker, klinesData, btcMacro = null) {
   const mom5 = calcMom(closes, 5);
   const volRatio = calcVolRatio(volumes);
   const atr = calcAtrFromKlines(kl);
-  const adx = calcAdx(closes);
+  const adx = calcAdx(closes, 14, highs, lows);
   const [macdLine, signalLine, histogram] = calcMacd(closes);
   const [bbUpper, bbMiddle, bbLower, bbPosition] = calcBollingerBands(closes);
   const emaMulti = calcEmaMulti(closes, [9, 21, 50]);
@@ -137,18 +134,7 @@ export function checkSignal(sym, ticker, klinesData, btcMacro = null) {
   if (!['LONG', 'SHORT'].includes(signal)) return null;
   if (confidence < CONF_ALERT) return null;
 
-  // SL/TP percentages
-  let slPct, tp1Pct, tp2Pct;
-  if (atr !== null && atr > 0) {
-    const atrPct = (atr / price) * 100;
-    slPct = Math.max(atrPct * STOP_LOSS_ATR_MULT, STOP_LOSS_PCT_FALLBACK);
-    tp1Pct = Math.max(atrPct * TP_1_RATIO, TP1_MIN_PCT);
-    tp2Pct = Math.max(atrPct * TP_2_RATIO, TP2_MIN_PCT);
-  } else {
-    slPct = STOP_LOSS_PCT;
-    tp1Pct = TAKE_PROFIT_PCT;
-    tp2Pct = TAKE_PROFIT_PCT * 2;
-  }
+  const { slPct, tp1Pct, tp2Pct } = getSlTpPercentages(price, kl);
 
   return {
     symbol: sym,

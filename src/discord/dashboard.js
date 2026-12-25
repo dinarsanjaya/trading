@@ -1,5 +1,6 @@
 import { MAX_POSITIONS } from '../config/index.js';
 import { calcRsi, calcMom, calcVolRatio } from '../indicators/index.js';
+import { getPlan } from '../scanner/exit-state.js';
 import { getSlTpPercentages, getSlTpPrices } from '../scanner/exit-levels.js';
 
 /** Terminal row (1-based) where the live dashboard is drawn — below startup banner (rows 1–4). */
@@ -85,7 +86,7 @@ function buildPositionDetailLines(openPos, klinesCache, leverage) {
     }
 
     const { slPct, tp1Pct, tp2Pct } = getSlTpPercentages(mark, kl || null);
-    const { slPrice, tp1Price, tp2Price } = getSlTpPrices(entry, dir, slPct, tp1Pct, tp2Pct);
+    const { slPrice, tp1Price, tp2Price } = getPlan(sym, entry, dir) ?? getSlTpPrices(entry, dir, slPct, tp1Pct, tp2Pct);
 
     const sideC = dir === 'LONG' ? F.green : F.red;
     out.push(

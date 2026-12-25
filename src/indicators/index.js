@@ -45,54 +45,29 @@ export function calcAtr(prices, period = 14) {
   return atrLine[atrLine.length - 1];
 }
 
-function wilderSmooth(values, period) {
-  if (values.length < period) return null;
-  let smoothed = values.slice(0, period).reduce((s, v) => s + v, 0) / period;
-  const k = 2 / (period + 1);
-  for (let i = period; i < values.length; i++) {
-    smoothed = values[i] * k + smoothed * (1 - k);
+// Wilder ADX needs a full period of DX observations after the initial DM sums.
+export function calcAdx(closes, period = 14, highs = closes, lows = closes) {
+  if (closes.length < period * 2) return null;
+  let positive = 0;
+  let negative = 0;
+  let adx = 0;
+  for (let i = 1; i < closes.length; i++) {
+    const up = highs[i] - highs[i - 1];
+    const down = lows[i - 1] - lows[i];
+    if (i > period) {
+      positive -= positive / period;
+      negative -= negative / period;
+    }
+    if (up > down && up > 0) positive += up;
+    if (down > up && down > 0) negative += down;
+    if (i < period) continue;
+    // The common true-range denominator cancels in the DX ratio.
+    const total = positive + negative;
+    const dx = total ? 100 * Math.abs(positive - negative) / total : 0;
+    if (i < 2 * period) adx += dx / period;
+    else adx += (dx - adx) / period;
   }
-  return smoothed;
-}
-
-export function calcAdx(prices, period = 14) {
-  if (prices.length < period * 2) return null;
-
-  const trList = [];
-  const posDmList = [];
-  const negDmList = [];
-
-  for (let i = 1; i < prices.length; i++) {
-    const high = prices[i];
-    const low = prices[i];
-    const prevHigh = prices[i - 1];
-    const prevLow = prices[i - 1];
-    const prevClose = prices[i - 1];
-
-    const tr = Math.max(high - low, Math.abs(high - prevClose), Math.abs(low - prevClose));
-    const posDm = Math.max(high - prevHigh, 0) > Math.max(prevLow - low, 0)
-      ? Math.max(high - prevHigh, 0) : 0;
-    const negDm = Math.max(prevLow - low, 0) > Math.max(high - prevHigh, 0)
-      ? Math.max(prevLow - low, 0) : 0;
-
-    trList.push(tr);
-    posDmList.push(posDm);
-    negDmList.push(negDm);
-  }
-
-  if (trList.length < period) return null;
-
-  const atr = wilderSmooth(trList, period);
-  const posDmSmooth = wilderSmooth(posDmList, period);
-  const negDmSmooth = wilderSmooth(negDmList, period);
-
-  if (!atr || atr === 0) return null;
-
-  const posDi = (posDmSmooth / atr) * 100;
-  const negDi = (negDmSmooth / atr) * 100;
-  const dx = posDi + negDi > 0 ? (Math.abs(posDi - negDi) / (posDi + negDi)) * 100 : 0;
-
-  return dx;
+  return Math.min(100, adx);
 }
 
 export function calcMacd(prices, fast = 12, slow = 26, signal = 9) {

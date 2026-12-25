@@ -14,9 +14,10 @@ const _tp1Min = parseFloat(process.env.TP1_MIN_PCT);
 export const TP1_MIN_PCT = Number.isFinite(_tp1Min) ? _tp1Min : TAKE_PROFIT_PCT;
 const _tp2Min = parseFloat(process.env.TP2_MIN_PCT);
 export const TP2_MIN_PCT = Number.isFinite(_tp2Min) ? _tp2Min : TAKE_PROFIT_PCT * 2;
-export const RISK_PER_TRADE = parseFloat(process.env.RISK_PER_TRADE) || 0.025;
-export const MAX_POSITIONS = parseInt(process.env.MAX_POSITIONS) || 3;
-export const LEVERAGE = parseInt(process.env.LEVERAGE) || 20;
+export const RISK_PER_TRADE = Number(process.env.RISK_PER_TRADE ?? 0.025);
+export const MAX_STOP_RISK = Number(process.env.MAX_STOP_RISK ?? 0.0025);
+export const MAX_POSITIONS = Number(process.env.MAX_POSITIONS ?? 3);
+export const LEVERAGE = Number(process.env.LEVERAGE ?? 20);
 
 export const INTERVAL = parseInt(process.env.INTERVAL) || 120;
 export const TIMEFRAME = process.env.TIMEFRAME || '1h';

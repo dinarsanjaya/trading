@@ -30,7 +30,7 @@
 | **Self-Healing** | Auto-reset proxy errors, circuit breaker, drawdown alert |
 | **Discord Board** | Live dashboard di Discord via webhook/embed |
 | **Rate Limiting** | 50ms delay, 429 handling dengan exponential backoff |
-| **Position Sizing** | Risk-based: `balance × RISK_PER_TRADE` |
+| **Position Sizing** | Batas nominal, risiko stop, biaya, dan filter Binance |
 | **BTC Macro Bias** | Kurangi LONG kalau BTC bearish, kurangi SHORT kalau BTC bullish |
 | **News Filter** | Skip FOMC/NFP kecuali confidence >= 8 |
 | **ANSI Dashboard** | Real-time terminal dashboard dengan warna |
@@ -102,7 +102,8 @@ DISCORD_SIGNAL_WEBHOOK_URL=your_webhook_url
 
 # Risk Management
 RISK_PER_TRADE=0.025    # 2.5% dari balance per trade
-MAX_POSITIONS=20        # Maksimal 20 posisi terbuka
+MAX_STOP_RISK=0.0025    # Batas estimasi rugi saat stop, termasuk biaya
+MAX_POSITIONS=3         # Maksimal 3 posisi terbuka
 LEVERAGE=20             # 20x leverage
 
 # Scanner
@@ -124,16 +125,24 @@ npm run close-all  # Emergency: close semua posisi
 
 | Variable | Default | Deskripsi |
 |----------|---------|-----------|
-| `RISK_PER_TRADE` | `0.025` | % dari balance yang dirisikokan per trade |
-| `MAX_POSITIONS` | `20` | Maksimal posisi terbuka sekaligus |
+| `RISK_PER_TRADE` | `0.025` | Batas nominal sebagai fraksi saldo tersedia |
+| `MAX_STOP_RISK` | `0.0025` | Batas estimasi rugi per posisi sebagai fraksi saldo tersedia |
+| `MAX_POSITIONS` | `3` | Maksimal posisi terbuka sekaligus |
 | `LEVERAGE` | `20` | Leverage multiplier |
 
-**Position sizing formula:**
+Scanner mengurutkan sinyal dari 100 candle 1 menit yang sudah tutup berdasarkan confidence, lalu rasio volume. ADX memakai high dan low dengan smoothing Wilder.
+
 ```
-riskAmount = balance × RISK_PER_TRADE
-qty = riskAmount / entryPrice
-margin = qty × entryPrice / LEVERAGE
+nominalMax = availableBalance × RISK_PER_TRADE
+nominalStop = availableBalance × MAX_STOP_RISK / (slPct / 100 + 0.001)
+qty = min(nominalMax, nominalStop, batasMargin) / harga
 ```
+
+Bot membulatkan kuantitas ke bawah sesuai lot Binance dan melewati order di bawah minimum. Estimasi biaya taker 0,05% per sisi. Slippage, funding dan jeda pemantauan bisa menambah kerugian aktual.
+
+Bot menyimpan level exit dan status TP1 di `.exit-state.json`. Gunakan direktori kerja persisten terpisah untuk tiap akun. TP1 menutup setengah posisi jika ukuran lot memungkinkan dan memindahkan stop ke harga masuk sebelum biaya. TP2 menutup sisa posisi. Dengan `USE_PARTIAL_TP=false`, TP1 menutup seluruh posisi. Pemantauan berjalan di proses bot setiap siklus scan dan berhenti saat bot mati.
+
+Jalankan `npm test` untuk simulasi offline tanpa kredensial Binance.
 
 ### Stop Loss & Take Profit
 
@@ -198,7 +207,7 @@ Momentum     > +2% → +1             < -2% → +1
 | `PROXY_ERROR_THRESHOLD` | `3` | Reset setelah 3 proxy error |
 | `SCAN_ERROR_THRESHOLD` | `5` | Pause autopilot setelah 5 error |
 | `AUTOPILOT_COOLDOWN` | `300` | Lama pause autopilot (detik) |
-| `MAX_DRAWDOWN_PCT` | `-10` | Alert kalau drawdown > 10% |
+| `MAX_DRAWDOWN_PCT` | `-10` | Blokir entry saat PnL terbuka / saldo wallet USDT ≤ -10% |
 
 ## 📊 Dashboard
 

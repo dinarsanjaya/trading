@@ -2,7 +2,8 @@ import {
   LEVERAGE, MAX_POSITIONS, COIN_UNIVERSE, COINS_WHITELIST, STOP_LOSS_PCT_FALLBACK,
   RISK_PER_TRADE, TP_1_RATIO, TP_2_RATIO, STOP_LOSS_ATR_MULT,
 } from '../config/index.js';
-import { getAccount, getPositions, setLeverage, placeOrder, calcQuantityFromRisk } from '../binance/index.js';
+import { getAccount, getPositions } from '../binance/index.js';
+import { executeEntry } from './entry.js';
 import { fetchKlines } from '../binance/market.js';
 import { checkSignal } from './signal.js';
 import { discordNotify } from '../discord/index.js';
@@ -46,16 +47,11 @@ export async function runAutopilot() {
       const sig = checkSignal(sym, ticker, { [sym]: kl });
       if (!sig) continue;
 
-      const side = sig.signal === 'LONG' ? 'BUY' : 'SELL';
       try {
-        await setLeverage(sym, LEVERAGE);
-        const qty = await calcQuantityFromRisk(sym, usdtBalance, sig.price, sig.sl_pct || STOP_LOSS_PCT_FALLBACK, LEVERAGE);
-        if (qty <= 0) continue;
-
-        const result = await placeOrder(sym, side, 'MARKET', qty);
-        if (result?.orderId) {
-          const fills = result.fills || [{}];
-          const avgPrice = fills[0]?.price ? parseFloat(fills[0].price) : sig.price;
+        lastAlert[sym] = Date.now() / 1000;
+        const fill = await executeEntry(sig);
+        if (fill) {
+          const { qty, avgPrice } = fill;
           console.log(`  [ENTRY] ${sym} ${sig.signal} @ $${avgPrice} | qty=${qty} | Lev=${LEVERAGE}x | conf=${sig.confidence}/10`);
           discordNotify(
             `✅ ${sym} ${sig.signal} Opened`,
@@ -66,6 +62,7 @@ export async function runAutopilot() {
         }
       } catch (e) {
         console.log(`  [ENTRY ERROR] ${sym}: ${e.message}`);
+        break;
       }
 
       await new Promise(r => setTimeout(r, 1500));

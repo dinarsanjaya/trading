@@ -2,23 +2,24 @@ import { writeFileSync } from 'fs';
 import {
   COIN_UNIVERSE, COINS_WHITELIST, MIN_VOLUME_24H, MAX_POSITIONS,
   RSI_OVERSOLD, RSI_OVERBOUGHT, MOM_THRESHOLD, VOL_RATIO_MIN,
-  USE_EMA_FILTER, EMA_LENGTH, USE_DYNAMIC_SL, STOP_LOSS_PCT, STOP_LOSS_PCT_FALLBACK,
-  TAKE_PROFIT_PCT, LEVERAGE, LIVE_DATA_FILE, RISK_PER_TRADE,
-  TP_1_RATIO, TP_2_RATIO, STOP_LOSS_ATR_MULT,
+  USE_EMA_FILTER, EMA_LENGTH, USE_DYNAMIC_SL, LEVERAGE, LIVE_DATA_FILE,
 } from '../config/index.js';
-import { fetchAllTickers, fetchKlines, getPositions, setLeverage, placeOrder, calcQuantityFromRisk } from '../binance/index.js';
+import { fetchAllTickers, fetchKlines, getPositions } from '../binance/index.js';
+import { executeEntry } from './entry.js';
 import { getAccount } from '../binance/account.js';
 import {
-  calcRsi, calcMom, calcVolRatio, calcEma, calcEmaMulti, calcAtr, calcAdx,
-  calcBollingerBands, parseKlines,
+  calcRsi, calcMom, calcVolRatio, calcEma, calcAtrFromKlines, calcAdx,
+  parseKlines,
 } from '../indicators/index.js';
-import { checkSignal, isHighImpactNewsTime } from './signal.js';
+import { getSlTpPrices } from './exit-levels.js';
+import { checkSignal } from './signal.js';
 import { discordNotify, discordReq, buildBoardEmbed } from '../discord/index.js';
 import { getBoardMsgId, saveBoardMsgId } from '../state/index.js';
 import {
   latestTickers, tickerHistory, lastAlert, getBoardCycle, incBoardCycle,
 } from '../state/index.js';
-import { healCircuitBreaker, healDrawdown } from './health.js';
+import { resetScanErrors } from '../state/index.js';
+import { healCircuitBreaker } from './health.js';
 import { DISCORD_BOARD_CHANNEL_ID } from '../config/index.js';
 import { renderDashboard, formatPrice } from '../discord/dashboard.js';
 
@@ -36,10 +37,10 @@ async function getBTCMacro() {
   try {
     const kl = await fetchKlines('BTCUSDT', 100);
     if (!kl?.length) return null;
-    const closes = kl.map(k => parseFloat(k[4]));
+    const { highs, lows, closes } = parseKlines(kl);
     const mom = calcMom(closes, 5);
     const rsi = calcRsi(closes);
-    const adx = calcAdx(closes);
+    const adx = calcAdx(closes, 14, highs, lows);
     let bias = 'NEUTRAL';
     if (mom > 0.5 && rsi > 60) bias = 'BTC_BULL';
     else if (mom < -0.5 && rsi < 40) bias = 'BTC_BEAR';
@@ -51,18 +52,11 @@ async function getBTCMacro() {
 
 export async function scanCycle() {
   try {
-    let accBal = {};
-    let openPosCheck = true;
-    try {
-      const acc = await getAccount();
-      accBal = acc?.find(a => a.asset === 'USDT') || {};
-      openPosCheck = true;
-    } catch {
-      accBal = {};
-      openPosCheck = false;
-    }
+    const account = await getAccount().catch(() => null);
+    const accBal = Array.isArray(account) && account.find(a => a.asset === 'USDT');
 
     const allTickers = await fetchAllTickers();
+    if (!Object.keys(allTickers).length) throw new Error('Ticker data unavailable');
     let usdt = Object.entries(allTickers)
       .filter(([s]) => s.endsWith('USDT'))
       .filter(([, t]) => parseFloat(t.quoteVolume || 0) >= MIN_VOLUME_24H);
@@ -108,14 +102,13 @@ export async function scanCycle() {
       let rsi = 50, mom5 = 0, volR = 1, emaVal = null, atrVal = null, adxVal = null;
       const kl = klinesCache[sym];
       if (kl?.length >= 20) {
-        const closes = kl.map(k => parseFloat(k[4]));
-        const volumes = kl.map(k => parseFloat(k[5]));
+        const { highs, lows, closes, volumes } = parseKlines(kl);
         rsi = calcRsi(closes);
         mom5 = calcMom(closes, 5);
         volR = calcVolRatio(volumes);
         if (USE_EMA_FILTER) emaVal = calcEma(closes, EMA_LENGTH);
-        if (USE_DYNAMIC_SL) atrVal = calcAtr(closes);
-        adxVal = calcAdx(closes);
+        if (USE_DYNAMIC_SL) atrVal = calcAtrFromKlines(kl);
+        adxVal = calcAdx(closes, 14, highs, lows);
       }
 
       let signal = '';
@@ -135,12 +128,13 @@ export async function scanCycle() {
     // Signal entry
     let positions;
     try { positions = await getPositions(); } catch { positions = null; }
+    if (!Array.isArray(positions)) throw new Error('Positions unavailable');
     const openSyms = new Set((positions || []).filter(p => parseFloat(p.positionAmt || 0) !== 0).map(p => p.symbol));
     let openCount = openSyms.size;
 
     const btcMacro = await getBTCMacro();
     const hot = rows.filter(r => r.signal).length;
-    const balance = parseFloat(accBal.availableBalance || accBal.balance || 0);
+    const balance = Number(accBal?.availableBalance) || 0;
 
     // ── Draw dashboard (fixed rows), entries print on the first line below it ──────────────
     const { endRow: dashboardEndRow } = renderDashboard({
@@ -158,60 +152,37 @@ export async function scanCycle() {
     process.stdout.write(`\x1b[${dashboardEndRow};0H`);
 
     // ── Entry loop ───────────────────────────────────────────────────────
-    let entriesThisCycle = 0;
-    for (const [sym, ticker] of usdt.slice(0, scanCount)) {
+
+    const candidates = usdt.slice(0, scanCount)
+      .filter(([symbol]) => !openSyms.has(symbol))
+      .map(([symbol, ticker]) => checkSignal(symbol, ticker, klinesCache, btcMacro))
+      .filter(Boolean)
+      .sort((a, b) => b.confidence - a.confidence || b.vol_ratio - a.vol_ratio);
+
+    for (const sig of candidates) {
       if (openCount >= MAX_POSITIONS) break;
-      if (openSyms.has(sym)) continue;
-
-      const sig = checkSignal(sym, ticker, klinesCache, btcMacro);
-      if (!sig) continue;
-
+      const sym = sig.symbol;
       lastAlert[sym] = now;
+      const fill = await executeEntry(sig);
+      if (!fill) continue;
+      const { qty, avgPrice } = fill;
+      openCount++;
+      const { slPrice: sl, tp1Price: tp1, tp2Price: tp2 } =
+        getSlTpPrices(avgPrice, sig.signal, sig.sl_pct, sig.tp1_pct, sig.tp2_pct);
 
-      const slPctEntry = sig.sl_pct || STOP_LOSS_PCT_FALLBACK;
-      const tp1Pct = sig.tp1_pct || TAKE_PROFIT_PCT;
-      const tp2Pct = sig.tp2_pct || TAKE_PROFIT_PCT * 2;
-
-      const sl = sig.signal === 'LONG' ? sig.price * (1 - slPctEntry / 100) : sig.price * (1 + slPctEntry / 100);
-      const tp1 = sig.signal === 'LONG' ? sig.price * (1 + tp1Pct / 100) : sig.price * (1 - tp1Pct / 100);
-      const tp2 = sig.signal === 'LONG' ? sig.price * (1 + tp2Pct / 100) : sig.price * (1 - tp2Pct / 100);
-
-      const side = sig.signal === 'LONG' ? 'BUY' : 'SELL';
-
-      try {
-        await setLeverage(sym, LEVERAGE);
-        const qty = await calcQuantityFromRisk(sym, balance || 4000, sig.price, slPctEntry, LEVERAGE);
-        if (qty <= 0) continue;
-
-        const result = await placeOrder(sym, side, 'MARKET', qty);
-        if (result?.orderId) {
-          openCount++;
-          openSyms.add(sym);
-          entriesThisCycle++;
-          const fills = result.fills || [{}];
-          const avgPrice = fills[0]?.price ? parseFloat(fills[0].price) : sig.price;
-
-          process.stdout.write(
-            `\n  \x1b[92m✓ ENTRY\x1b[0m ${sym} ${sig.signal} @ $${formatPrice(avgPrice)}  ` +
-            `\x1b[90mqty\x1b[0m ${qty}  \x1b[90mconf\x1b[0m ${sig.confidence}/10\n`,
-          );
-
-          discordNotify(
-            `✅ ENTRY: ${sym} ${sig.signal} — MARKET FILLED`,
-            `**Price:** \`${avgPrice}\`\n**Qty:** \`${qty}\`\n**Leverage:** ${LEVERAGE}x\n**Conf:** ${sig.confidence}/10\n**RSI:** \`${sig.rsi}\` | **Mom:** \`${sig.mom5 > 0 ? '+' : ''}${sig.mom5.toFixed(2)}%\`\n**SL:** \`${sl.toFixed(4)}\` | **TP1:** \`${tp1.toFixed(4)}\` | **TP2:** \`${tp2.toFixed(4)}\``,
-            sig.signal === 'LONG' ? 0x00FF00 : 0xFF4444,
-          );
-        } else {
-          process.stdout.write(`\n  \x1b[91m❌ FAILED:\x1b[0m ${sym} ${sig.signal} — no fill\n`);
-          discordNotify(`❌ ORDER FAILED: ${sym} ${sig.signal}`, `**Price:** \`${sig.price}\`\n**Conf:** ${sig.confidence}/9\n**Status:** Order not filled`, 0xFF4444);
-        }
-      } catch (e) {
-        process.stdout.write(`\n  \x1b[91m❌ ERROR:\x1b[0m ${sym} — ${e.message}\n`);
-      }
-
+      process.stdout.write(
+        `\n  \x1b[92m✓ ENTRY\x1b[0m ${sym} ${sig.signal} @ $${formatPrice(avgPrice)}  ` +
+        `\x1b[90mqty\x1b[0m ${qty}  \x1b[90mconf\x1b[0m ${sig.confidence}/10\n`,
+      );
+      discordNotify(
+        `✅ ENTRY: ${sym} ${sig.signal} — MARKET FILLED`,
+        `**Price:** \`${avgPrice}\`\n**Qty:** \`${qty}\`\n**Leverage:** ${LEVERAGE}x\n**Conf:** ${sig.confidence}/10\n**RSI:** \`${sig.rsi}\` | **Mom:** \`${sig.mom5 > 0 ? '+' : ''}${sig.mom5.toFixed(2)}%\`\n**SL:** \`${sl.toFixed(4)}\` | **TP1:** \`${tp1.toFixed(4)}\` | **TP2:** \`${tp2.toFixed(4)}\``,
+        sig.signal === 'LONG' ? 0x00FF00 : 0xFF4444,
+      );
       await new Promise(r => setTimeout(r, 1500));
     }
 
+    resetScanErrors();
     // ── Discord board update ────────────────────────────────────────────
     try { positions = await getPositions(); } catch { positions = null; }
     const embed = await buildBoardEmbed(boardData, positions, 'https://fapi.binance.com');
