@@ -48,10 +48,13 @@ export function closedCandles(rows, limit, now = Date.now()) {
 export async function fetchKlines(symbol, limit = 100) {
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
-      const url = `${FUTURES_URL}/fapi/v1/klines?symbol=${symbol}&interval=1m&limit=${limit + 1}`;
+      // A response can arrive after a candle closes even if its snapshot is
+      // from before the close. Request room to discard a rollover candle.
+      const requestedAt = Date.now();
+      const url = `${FUTURES_URL}/fapi/v1/klines?symbol=${symbol}&interval=1m&limit=${limit + 2}`;
       const resp = await rateLimitedFetch(url);
       if (!resp?.ok) throw new Error(`HTTP ${resp?.status || 'no response'}`);
-      return closedCandles(await resp.json(), limit);
+      return closedCandles(await resp.json(), limit, requestedAt);
     } catch {
       if (attempt < 2) {
         await new Promise(r => setTimeout(r, 1000));
