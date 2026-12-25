@@ -13,14 +13,13 @@ import {
 } from '../indicators/index.js';
 import { getSlTpPrices } from './exit-levels.js';
 import { checkSignal } from './signal.js';
-import { discordNotify, discordReq, buildBoardEmbed } from '../discord/index.js';
-import { getBoardMsgId, saveBoardMsgId } from '../state/index.js';
+import { discordNotify, updateBoard, buildBoardEmbed } from '../discord/index.js';
 import {
   latestTickers, tickerHistory, lastAlert, getBoardCycle, incBoardCycle,
 } from '../state/index.js';
 import { resetScanErrors } from '../state/index.js';
 import { healCircuitBreaker } from './health.js';
-import { DISCORD_BOARD_CHANNEL_ID } from '../config/index.js';
+import { DISCORD_BOARD_CHANNEL_ID, DISCORD_BOT_TOKEN, FUTURES_URL } from '../config/index.js';
 import { renderDashboard, formatPrice } from '../discord/dashboard.js';
 
 function jakartaTimestamp() {
@@ -184,19 +183,10 @@ export async function scanCycle() {
 
     resetScanErrors();
     // ── Discord board update ────────────────────────────────────────────
+    if (!DISCORD_BOARD_CHANNEL_ID || !DISCORD_BOT_TOKEN) return;
     try { positions = await getPositions(); } catch { positions = null; }
-    const embed = await buildBoardEmbed(boardData, positions, 'https://fapi.binance.com');
-    let msgId = getBoardMsgId();
-    if (msgId) {
-      const result = await discordReq('PATCH', `/channels/${DISCORD_BOARD_CHANNEL_ID}/messages/${msgId}`, { content: null, embeds: [embed] });
-      if (!result) msgId = null;
-    }
-    if (!msgId) {
-      const result = await discordReq('POST', `/channels/${DISCORD_BOARD_CHANNEL_ID}/messages`, { content: null, embeds: [embed] });
-      if (result?.id) {
-        saveBoardMsgId(result.id);
-      }
-    }
+    const embed = await buildBoardEmbed(boardData, positions, FUTURES_URL);
+    await updateBoard(DISCORD_BOARD_CHANNEL_ID, embed);
 
   } catch (e) {
     console.log(`  [SCAN ERROR] ${e.message}`);

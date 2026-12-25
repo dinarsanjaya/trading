@@ -1,4 +1,7 @@
 import { DISCORD_BOT_TOKEN, DISCORD_API_URL } from '../config/index.js';
+import { getBoardMsgId, saveBoardMsgId } from '../state/index.js';
+
+const UNKNOWN_MESSAGE = Symbol('Unknown Message');
 
 export async function discordReq(method, path, data = null) {
   const url = `${DISCORD_API_URL}${path}`;
@@ -11,16 +14,38 @@ export async function discordReq(method, path, data = null) {
     const resp = await fetch(url, {
       method,
       headers,
+      signal: AbortSignal.timeout(10000),
       body: data ? JSON.stringify(data) : undefined,
     });
     const text = await resp.text();
     if (resp.ok) return text ? JSON.parse(text) : {};
+    if (method === 'PATCH' && resp.status === 404 && JSON.parse(text)?.code === 10008) {
+      return UNKNOWN_MESSAGE;
+    }
     console.log(`[DISCORD ERROR] ${method} ${path} → HTTP ${resp.status}: ${text.slice(0, 200)}`);
     return null;
   } catch (e) {
     console.log(`[DISCORD ERROR] ${method} ${path} → ${e.message}`);
     return null;
   }
+}
+
+export async function updateBoard(channelId, embed) {
+  if (!channelId || !DISCORD_BOT_TOKEN) return;
+  const path = `/channels/${channelId}/messages`;
+  const payload = { content: null, embeds: [embed] };
+  const msgId = getBoardMsgId(channelId);
+  if (msgId) {
+    const updated = await discordReq('PATCH', `${path}/${msgId}`, payload);
+    if (!updated) return;
+    if (updated !== UNKNOWN_MESSAGE) {
+      saveBoardMsgId(msgId, channelId);
+      return;
+    }
+    saveBoardMsgId(null, channelId);
+  }
+  const created = await discordReq('POST', path, payload);
+  if (created?.id) saveBoardMsgId(created.id, channelId);
 }
 
 export async function getMarkPrices(symbols, baseUrl) {
