@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { SignalWindow, streamUrl } from '../src/scanner/live-signals.js';
 import { signalQueue } from '../src/discord/signals.js';
 import { discordReq } from '../src/discord/client.js';
-import { fetchKlines } from '../src/binance/market.js';
+import { fetchAllTickers, fetchKlines } from '../src/binance/market.js';
 
 const symbol = 'BTCUSDT';
 const rows = Array.from({ length: 100 }, (_, i) =>
@@ -95,6 +95,22 @@ test('a REST request spanning a minute boundary excludes its in-progress candle'
     return Response.json([...rows, [k.t, k.o, k.h, k.l, k.c, k.v, k.T]]);
   });
   assert.deepEqual(await fetchKlines(symbol), rows);
+});
+
+test('a candle that closes during the local request delay enters the REST history', async t => {
+  const next = [k.t + 60000, k.o, k.h, k.l, k.c, k.v, k.T + 60000];
+  const previous = [k.t, k.o, k.h, k.l, k.c, k.v, k.T];
+  let now = next[6] - 50;
+  t.mock.method(Date, 'now', () => now);
+  t.mock.method(globalThis, 'fetch', async url => Response.json(
+    url.includes('/klines') ? [...rows, previous, next] : []
+  ));
+  await fetchAllTickers();
+  t.mock.method(globalThis, 'setTimeout', (callback, delay) => {
+    now += delay;
+    return setImmediate(callback);
+  });
+  assert.deepEqual(await fetchKlines(symbol, 2), [previous, next]);
 });
 
 test('an ineligible market can resolve its preliminary alert without generating new signals', () => {
