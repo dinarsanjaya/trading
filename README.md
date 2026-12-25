@@ -82,6 +82,20 @@ npm install
 
 ### 2. Setup Environment
 
+**Upgrade dashboard Discord lama** — Jika dashboard masih aktif, simpan ID pesan sebelum pembaruan pertama yang menghapus `board_msg_id.json` dari Git. Jalankan dari root repo dengan bot berhenti. Perintah ini menyalin ID lokal, mengembalikan versi Git agar pembaruan bisa masuk, lalu memulihkan ID lokal setelah pull berhasil.
+
+```bash
+backup=$(mktemp) &&
+  cp board_msg_id.json "$backup" &&
+  git restore --source=HEAD --worktree -- board_msg_id.json &&
+  git pull --ff-only &&
+  cp "$backup" board_msg_id.json
+```
+
+Jika pull gagal, pulihkan dengan `cp "$backup" board_msg_id.json` di terminal yang sama. Setelah restart, bot memeriksa pesan lama dan menyimpan ID channel bersama ID pesan.
+
+**Instalasi baru**
+
 ```bash
 cp -n .env-example .env
 # Edit .env dengan API keys dan pengaturan
