@@ -58,6 +58,8 @@ async function enforceDelay() {
 }
 
 export async function request(method, path, params = {}, retries = 3) {
+  // A timeout can mean Binance accepted the order but the response was lost.
+  if (method === 'POST' && path === '/fapi/v1/order') retries = 1;
   const timestamp = Date.now() + await syncTime();
   const fullParams = {
     ...params,
@@ -76,6 +78,7 @@ export async function request(method, path, params = {}, retries = 3) {
 
       const resp = await fetch(url, {
         method,
+        signal: AbortSignal.timeout(10000),
         headers: { 'X-MBX-APIKEY': BINANCE_API_KEY },
       });
       if (resp.status === 412) continue;
@@ -123,55 +126,6 @@ function extractCode(text) {
   }
 }
 
-const VERBOSE_LEVERAGE = process.env.VERBOSE_LEVERAGE === '1';
-
-export async function setLeverageWithRetry(symbol, lev) {
-  const validLevels = [1, 2, 3, 5, 10, 15, 20, 25, 50];
-  let targetLev = lev;
-
-  for (let attempt = 0; attempt < 3; attempt++) {
-    await enforceDelay();
-    const result = await request('POST', '/fapi/v1/leverage', { symbol, leverage: targetLev });
-    if (result?.error) {
-      if (result.code === '-4028') {
-        for (const l of validLevels) {
-          if (l >= targetLev) {
-            if (VERBOSE_LEVERAGE && l !== lev) {
-              console.error(`[LEVERAGE] ${symbol}: ${targetLev}x not valid → using ${l}x`);
-            }
-            targetLev = l;
-            break;
-          }
-        }
-        if (targetLev === lev) {
-          if (VERBOSE_LEVERAGE) console.error(`[LEVERAGE] ${symbol}: cannot set leverage, skipping`);
-          return { error: true, code: '-4028', msg: result.msg };
-        }
-        continue;
-      }
-      if (result.code === '-4164') {
-        const currentPrice = await getCurrentPriceFromAPI(symbol);
-        if (currentPrice && VERBOSE_LEVERAGE) {
-          console.error(`[LEVERAGE] ${symbol}: min notional error, current price=${currentPrice}`);
-        }
-        return { error: true, code: '-4164', msg: result.msg };
-      }
-      console.error(`[LEVERAGE ERROR] ${symbol}: ${result.msg}`);
-      return result;
-    }
-    return result;
-  }
-  return { error: true, code: '-4028', msg: 'Failed to set leverage after retries' };
-}
-
-async function getCurrentPriceFromAPI(symbol) {
-  try {
-    await enforceDelay();
-    const resp = await fetch(`${FUTURES_URL}/fapi/v1/ticker/price?symbol=${symbol}`);
-    if (resp.ok) {
-      const data = await resp.json();
-      return parseFloat(data.price);
-    }
-  } catch {}
-  return null;
+export async function setLeverageWithRetry(symbol, leverage) {
+  return request('POST', '/fapi/v1/leverage', { symbol, leverage });
 }

@@ -1,9 +1,14 @@
-import { request, setLeverageWithRetry, calcFees, netProfitAfterFees, effectiveRiskAmount } from './client.js';
-import { getSymbolPrecision, getMarketMaxQty, getCurrentPrice } from './market.js';
-import { RISK_PER_TRADE } from '../config/index.js';
+import { request, calcFees } from './client.js';
+import { getSymbolPrecision, getMarketMaxQty, getMarketRules } from './market.js';
+import { MAX_STOP_RISK, RISK_PER_TRADE } from '../config/index.js';
 
-const MIN_NOTIONAL = 5;
-const TAKER_FEE_RATE = 0.0004;
+export function floorQuantity(amount, rules) {
+  if (!rules || !Number.isFinite(amount) || amount <= 0) return 0;
+  const limit = Math.min(amount, rules.max);
+  const units = Math.floor(limit / rules.step + 1e-9);
+  const qty = Number((units * rules.step).toFixed(12));
+  return qty >= rules.min && qty <= limit ? qty : 0;
+}
 
 export async function placeOrder(symbol, side, orderType, quantity, price = null, stopPrice = null) {
   const params = {
@@ -12,6 +17,7 @@ export async function placeOrder(symbol, side, orderType, quantity, price = null
     type: orderType,
     quantity,
     reduceOnly: 'false',
+    newOrderRespType: 'RESULT',
   };
   if (price) params.price = price;
   if (stopPrice) params.stopPrice = stopPrice;
@@ -20,10 +26,8 @@ export async function placeOrder(symbol, side, orderType, quantity, price = null
 }
 
 export async function marketClose(symbol, side, quantity) {
-  const prec = await getSymbolPrecision(symbol);
-  const step = prec > 0 ? 10 ** (-prec) : 1;
-  quantity = Math.round(Math.round(quantity / step) * step);
-  if (quantity <= 0) quantity = step;
+  quantity = floorQuantity(quantity, await getMarketRules(symbol));
+  if (!quantity) return null;
 
   return request('POST', '/fapi/v1/order', {
     symbol,
@@ -31,6 +35,7 @@ export async function marketClose(symbol, side, quantity) {
     type: 'MARKET',
     quantity,
     reduceOnly: 'true',
+    newOrderRespType: 'RESULT',
   });
 }
 
@@ -42,53 +47,29 @@ export async function cancelAllOpen(symbol) {
   return request('DELETE', '/fapi/v1/allOpenOrders', { symbol });
 }
 
-export async function calcQuantityFromRisk(symbol, balanceUsdt, entryPrice, slPct, lev = 20) {
-  const prec = await getSymbolPrecision(symbol);
-  const riskAmount = balanceUsdt * RISK_PER_TRADE;
-  let qty = riskAmount / entryPrice;
-  const step = 10 ** (-prec);
-  qty = Math.floor(qty / step) * step;
-  qty = Math.round(qty * 10 ** prec) / 10 ** prec;
+export function sizeEntry(balance, price, stopPct, leverage, rules, allocation = RISK_PER_TRADE, stopRisk = MAX_STOP_RISK) {
+  if (![balance, price, stopPct, leverage, allocation, stopRisk, rules?.notional]
+    .every(value => Number.isFinite(value) && value > 0)) return 0;
+  if (allocation > 1 || stopPct >= 100 || !Number.isInteger(leverage)) return 0;
 
-  const maxQty = await getMarketMaxQty(symbol);
-  if (maxQty && qty > maxQty) {
-    qty = Math.round(maxQty * 10 ** prec) / 10 ** prec;
-  }
-
-  const notional = qty * entryPrice;
-  if (notional < MIN_NOTIONAL) {
-    const minQty = Math.ceil(MIN_NOTIONAL / entryPrice / step) * step;
-    qty = Math.round(minQty * 10 ** prec) / 10 ** prec;
-  }
-
-  return qty;
+  // Preserve the existing notional cap, even when leverage is high.
+  const cap = balance * allocation;
+  const lossPerDollar = stopPct / 100 + 2 * calcFees(1);
+  const marginPerDollar = 1 / leverage + calcFees(1);
+  const notional = Math.min(cap, balance * stopRisk / lossPerDollar, balance / marginPerDollar);
+  const qty = floorQuantity(notional / price, rules);
+  return qty * price >= rules.notional ? qty : 0;
 }
 
-export async function calcQuantityWithFees(symbol, balanceUsdt, entryPrice, slPct, lev = 20) {
-  const prec = await getSymbolPrecision(symbol);
-  const step = 10 ** (-prec);
+export async function calcQuantityFromRisk(symbol, balance, price, stopPct, leverage = 20) {
+  return sizeEntry(balance, price, stopPct, leverage, await getMarketRules(symbol));
+}
 
-  const riskAmount = effectiveRiskAmount(balanceUsdt, lev, slPct);
-
-  let qty = riskAmount / entryPrice;
-  qty = Math.floor(qty / step) * step;
-  qty = Math.round(qty * 10 ** prec) / 10 ** prec;
-
-  const maxQty = await getMarketMaxQty(symbol);
-  if (maxQty && qty > maxQty) {
-    qty = Math.round(maxQty * 10 ** prec) / 10 ** prec;
-  }
-
-  let notional = qty * entryPrice;
-  if (notional < MIN_NOTIONAL) {
-    const minQty = Math.ceil(MIN_NOTIONAL / entryPrice / step) * step;
-    qty = Math.round(minQty * 10 ** prec) / 10 ** prec;
-    notional = qty * entryPrice;
-  }
-
-  const feePerTrade = notional * TAKER_FEE_RATE * 2;
-
-  return { qty, notional, feePerTrade, minNotional: MIN_NOTIONAL };
+export async function calcQuantityWithFees(symbol, balance, price, stopPct, leverage = 20) {
+  const rules = await getMarketRules(symbol);
+  const qty = sizeEntry(balance, price, stopPct, leverage, rules);
+  const notional = qty * price;
+  return { qty, notional, feePerTrade: 2 * calcFees(notional), minNotional: rules?.notional };
 }
 
 export async function calcQuantitySimple(symbol, usdtAmount, price) {

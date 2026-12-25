@@ -6,7 +6,7 @@ import {
   getConsecutiveProxyErrors, setConsecutiveProxyErrors,
   getConsecutiveScanErrors, setConsecutiveScanErrors,
   getAutopilotPausedUntil,
-  resetProxyErrors, resetScanErrors, pauseAutopilot, resumeAutopilot,
+  resetProxyErrors, pauseAutopilot, resumeAutopilot,
   getLastHealthCheck, setLastHealthCheck,
 } from '../state/index.js';
 import { getAccount } from '../binance/index.js';
@@ -77,7 +77,7 @@ export async function healDrawdown(positions) {
 export function healHealthCheck() {
   const now = Date.now();
   const lastCheck = getLastHealthCheck();
-  if (now - lastCheck < HEALTH_CHECK_INTERVAL) return;
+  if (now - lastCheck < HEALTH_CHECK_INTERVAL * 1000) return;
   setLastHealthCheck(now);
 
   const pausedUntil = getAutopilotPausedUntil();
@@ -88,5 +88,4 @@ export function healHealthCheck() {
   }
 
   resetProxyErrors();
-  resetScanErrors();
 }
